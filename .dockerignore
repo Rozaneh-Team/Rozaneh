@@ -11,9 +11,12 @@ __pycache__
 .env.*
 !.env.example
 data
+local-data
 .ci-data
 *.db
 *.db-wal
 *.db-shm
 *.log
 node_modules
+
+*.zip

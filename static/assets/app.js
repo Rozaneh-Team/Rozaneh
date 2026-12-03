@@ -117,7 +117,9 @@
     out = out.replace(/&lt;code&gt;([\s\S]*?)&lt;\/code&gt;/gi, "<code>$1</code>");
     out = out.replace(
       /&lt;a\s+href=&quot;([^"&]+)&quot;[^&]*?&gt;([\s\S]*?)&lt;\/a&gt;/gi,
-      '<a href="$1" target="_blank" rel="noopener">$2</a>'
+      (match, url, label) => /^https?:\/\//i.test(url)
+        ? '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + label + '</a>'
+        : label
     );
     out = out.replace(/&lt;br\s*\/?&gt;/gi, "<br>");
     return out;
@@ -1145,6 +1147,7 @@
 
     const flags = [];
     if (Number(j.translate)) flags.push('<span class="chip accent">' + ico("globe") + h(t("jobs.translate_on")) + "</span>");
+    if (Number(j.source_check)) flags.push('<span class="chip info">' + h(t("jobs.source_check")) + "</span>");
     if (Number(j.send_image)) flags.push('<span class="chip info">' + ico("image") + h(t("jobs.image_badge")) + "</span>");
     flags.push('<span class="chip">' + ico("clock") + h(t("jobs.window_chip", { n: num(j.window_hours) })) + "</span>");
 
@@ -1208,7 +1211,7 @@
   function jobModal(job) {
     const j = job || {
       name: "", enabled: 1, schedule_times: "[]", interval_minutes: 0, window_hours: 24,
-      max_items: 8, translate: 1, include_summary: 1, send_image: 1, only_unseen: 1,
+      max_items: 8, translate: 1, include_summary: 1, send_image: 1, only_unseen: 1, source_check: 0,
       feed_ids: [], topic_ids: [], destination_ids: [],
     };
     S.draft = {
@@ -1247,6 +1250,7 @@
           '<div class="checkline">' + toggleEl("include_summary", Number(j.include_summary)) + '<span class="ct"><b>' + h(t("jobs.summary")) + "</b></span></div>" +
           '<div class="checkline">' + toggleEl("send_image", Number(j.send_image)) + '<span class="ct"><b>' + h(t("jobs.image")) + "</b></span></div>" +
           '<div class="checkline">' + toggleEl("only_unseen", Number(j.only_unseen)) + '<span class="ct"><b>' + h(t("jobs.unseen")) + "</b></span></div>" +
+          '<div class="span2 checkline">' + toggleEl("source_check", Number(j.source_check || 0)) + '<span class="ct"><b>' + h(t("jobs.source_check")) + '</b><small>' + h(t("jobs.source_check_hint")) + "</small></span></div>" +
           '<div class="checkline">' + toggleEl("enabled", Number(j.enabled)) + '<span class="ct"><b>' + h(t("jobs.enabled")) + "</b></span></div>" +
         "</div>" +
         "</form>",
@@ -1814,13 +1818,16 @@
         include_summary: tgVal(form, "include_summary"),
         send_image: tgVal(form, "send_image"),
         only_unseen: tgVal(form, "only_unseen"),
+        source_check: tgVal(form, "source_check"),
         enabled: tgVal(form, "enabled"),
       };
       if (!payload.name) { toast(t("jobs.need_name"), "err"); return; }
       if (!times.length && !payload.interval_minutes) { toast(t("jobs.need_schedule"), "err"); return; }
-      if (S.draft && S.draft.feed_ids.length) payload.feed_ids = S.draft.feed_ids;
-      if (S.draft && S.draft.topic_ids.length) payload.topic_ids = S.draft.topic_ids;
-      if (S.draft && S.draft.destination_ids.length) payload.destination_ids = S.draft.destination_ids;
+      if (S.draft) {
+        payload.feed_ids = S.draft.feed_ids;
+        payload.topic_ids = S.draft.topic_ids;
+        payload.destination_ids = S.draft.destination_ids;
+      }
       if (S.draft && S.draft.jobId) await api("/api/jobs/" + S.draft.jobId, { method: "PATCH", body: payload });
       else await api("/api/jobs", { method: "POST", body: payload });
       closeModal(); toast(t("common.ok"), "ok"); await render();
