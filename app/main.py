@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import json
+import sqlite3
 import secrets
 import shutil
 import tempfile
@@ -155,6 +157,7 @@ class JobPayload(BaseModel):
     include_summary: int | bool | None = None
     send_image: int | bool | None = None
     only_unseen: int | bool | None = None
+    source_check: int | bool | None = None
     feed_ids: list[int] | None = None
     topic_ids: list[int] | None = None
     destination_ids: list[int] | None = None
@@ -486,7 +489,7 @@ async def me(request: Request) -> dict:
 
 
 @app.post("/api/password")
-async def change_password(payload: PasswordPayload) -> dict:
+async def change_password(payload: PasswordPayload, _: None = auth) -> dict:
     if not security.verify_password(payload.current_password):
         fail("password_current_wrong")
     security.set_password(payload.new_password)
@@ -506,14 +509,6 @@ async def get_settings(_: None = auth) -> dict:
 async def patch_settings(payload: SettingsPayload, _: None = auth) -> dict:
     data = payload.model_dump(exclude_unset=True)
 
-    for secret_key in ("deepseek_api_key", "openai_api_key"):
-        if secret_key in data:
-            value = (data.pop(secret_key) or "").strip()
-            if value and "•" not in value:
-                db.set_setting(secret_key, value)
-            elif not value:
-                db.set_setting(secret_key, "")
-
     if data.get("timezone"):
         from zoneinfo import ZoneInfo
 
@@ -526,6 +521,14 @@ async def patch_settings(payload: SettingsPayload, _: None = auth) -> dict:
         fail("theme_invalid")
     if data.get("language") and data["language"] not in {l["id"] for l in config.LANGUAGES}:
         fail("language_invalid")
+
+    for secret_key in ("deepseek_api_key", "openai_api_key"):
+        if secret_key in data:
+            value = (data.pop(secret_key) or "").strip()
+            if value and "•" not in value:
+                db.set_setting(secret_key, value)
+            elif not value:
+                db.set_setting(secret_key, "")
 
     flags = {"translate_post_edit", "translate_preserve", "signature_enabled"}
     for key, value in data.items():
@@ -909,8 +912,8 @@ async def create_job(payload: JobPayload, _: None = auth) -> dict:
     job_id = db.execute(
         """INSERT INTO jobs
            (name, enabled, schedule_times, interval_minutes, window_hours, max_items, translate,
-            include_summary, send_image, only_unseen, feed_ids, topic_ids, destination_ids, created_at)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            include_summary, send_image, only_unseen, source_check, feed_ids, topic_ids, destination_ids, created_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             payload.name.strip(),
             as_int(payload.enabled, 1),
@@ -922,6 +925,7 @@ async def create_job(payload: JobPayload, _: None = auth) -> dict:
             as_int(payload.include_summary, 1),
             as_int(payload.send_image, 1),
             as_int(payload.only_unseen, 1),
+            as_int(payload.source_check, 0),
             db.dump(payload.feed_ids or []),
             db.dump(payload.topic_ids or []),
             db.dump(payload.destination_ids or []),
@@ -950,9 +954,9 @@ async def update_job(job_id: int, payload: JobPayload, _: None = auth) -> dict:
         fields["window_hours"] = max(1, int(data["window_hours"]))
     if data.get("max_items") is not None:
         fields["max_items"] = max(0, int(data["max_items"]))
-    for flag in ("translate", "include_summary", "only_unseen", "send_image"):
+    for flag in ("translate", "include_summary", "only_unseen", "send_image", "source_check"):
         if flag in data:
-            fields[flag] = as_int(data[flag], 1)
+            fields[flag] = as_int(data[flag], 0 if flag == "source_check" else 1)
     for key in ("feed_ids", "topic_ids", "destination_ids"):
         if key in data and data[key] is not None:
             fields[key] = db.dump([int(x) for x in data[key]])
@@ -1154,108 +1158,122 @@ async def admin_export(include_items: int = 0, _: None = auth) -> dict:
     return payload
 
 
+def _backup_id(row: dict) -> int | None:
+    value = row.get("id")
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError("invalid id")
+    ident = int(value)
+    if ident <= 0:
+        raise ValueError("invalid id")
+    return ident
+
+
+def _backup_ids(value: Any) -> str:
+    if isinstance(value, str):
+        value = json.loads(value)
+    if value is None:
+        value = []
+    if not isinstance(value, list):
+        raise ValueError("invalid id list")
+    ids = []
+    for raw in value:
+        if isinstance(raw, bool) or int(raw) <= 0:
+            raise ValueError("invalid id list")
+        ids.append(int(raw))
+    return db.dump(ids)
+
+
+def _restore_backup(data: dict) -> dict[str, int]:
+    """Restore selected backup sections together or leave the DB unchanged."""
+    imported = {"feeds": 0, "topics": 0, "destinations": 0, "jobs": 0}
+    for name in imported:
+        rows = data.get(name)
+        if rows is not None and (not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows)):
+            raise ValueError("invalid backup section")
+    with db.transaction() as conn:
+        if data.get("feeds") is not None:
+            conn.execute("DELETE FROM feeds")
+            for row in data["feeds"]:
+                conn.execute(
+                    """INSERT INTO feeds(id, title, url, language, icon, color, show_url, sort_order,
+                                         enabled, created_at, last_checked, last_status, last_count)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (_backup_id(row), row.get("title", ""), row.get("url", ""),
+                     row.get("language", "auto"), row.get("icon", "📰"), row.get("color", "teal"),
+                     int(row.get("show_url", 1)), int(row.get("sort_order", 0)), int(row.get("enabled", 1)),
+                     row.get("created_at") or db.now_iso(), "", "", 0),
+                )
+                imported["feeds"] += 1
+        if data.get("topics") is not None:
+            conn.execute("DELETE FROM topics")
+            for row in data["topics"]:
+                conn.execute(
+                    "INSERT INTO topics(id, name, name_en, emoji, keywords, enabled, created_at) VALUES(?,?,?,?,?,?,?)",
+                    (_backup_id(row), row.get("name", ""), row.get("name_en", ""), row.get("emoji", ""),
+                     row.get("keywords", ""), int(row.get("enabled", 1)), row.get("created_at") or db.now_iso()),
+                )
+                imported["topics"] += 1
+        if data.get("destinations") is not None:
+            conn.execute("DELETE FROM destinations")
+            for row in data["destinations"]:
+                token = row.get("bot_token") or ""
+                if "•" in token:
+                    token = ""
+                conn.execute(
+                    """INSERT INTO destinations(id, name, platform, chat_id, bot_token, topic_filter, footer,
+                                                parse_mode, enabled, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                    (_backup_id(row), row.get("name", ""), row.get("platform", "telegram"), row.get("chat_id", ""),
+                     token, row.get("topic_filter", ""), row.get("footer", ""), row.get("parse_mode", "HTML"),
+                     int(row.get("enabled", 1)), row.get("created_at") or db.now_iso()),
+                )
+                imported["destinations"] += 1
+        if data.get("jobs") is not None:
+            conn.execute("DELETE FROM jobs")
+            for row in data["jobs"]:
+                schedule = row.get("schedule_times", "[]")
+                if isinstance(schedule, list):
+                    schedule = db.dump(schedule)
+                if not isinstance(schedule, str):
+                    raise ValueError("invalid schedule")
+                conn.execute(
+                    """INSERT INTO jobs(id, name, enabled, schedule_times, interval_minutes, window_hours,
+                                        max_items, translate, include_summary, send_image, only_unseen, source_check,
+                                        feed_ids, topic_ids, destination_ids, created_at)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (_backup_id(row), row.get("name", ""), int(row.get("enabled", 1)), schedule,
+                     int(row.get("interval_minutes", 0)), int(row.get("window_hours", 24)),
+                     int(row.get("max_items", 8)), int(row.get("translate", 1)),
+                     int(row.get("include_summary", 1)), int(row.get("send_image", 1)),
+                     int(row.get("only_unseen", 1)), as_int(row.get("source_check"), 0),
+                     _backup_ids(row.get("feed_ids")), _backup_ids(row.get("topic_ids")),
+                     _backup_ids(row.get("destination_ids")), row.get("created_at") or db.now_iso()),
+                )
+                imported["jobs"] += 1
+        if isinstance(data.get("settings"), dict):
+            for key, value in data["settings"].items():
+                if key in SECRET_SETTINGS or key.startswith(("creator1_", "creator2_", "creator3_")) or key == "feedback_chat_id":
+                    continue
+                if key in {"video_ai_provider", "video_ai_base_url"}:
+                    current = conn.execute("SELECT value FROM settings WHERE key='video_ai_api_key'").fetchone()
+                    if current and current[0]:
+                        continue
+                conn.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                             (key, str(value)))
+    return imported
+
+
 @app.post("/api/admin/import")
 async def admin_import(payload: ImportPayload, _: None = auth) -> dict:
     if not payload.confirm:
         fail("confirm_required")
-    data = payload.payload or {}
-    imported = {"feeds": 0, "topics": 0, "destinations": 0, "jobs": 0}
-    if data.get("feeds"):
-        db.execute("DELETE FROM feeds")
-        for row in data["feeds"]:
-            db.execute(
-                """INSERT INTO feeds(title, url, language, icon, color, show_url, sort_order, enabled,
-                                     created_at, last_checked, last_status, last_count)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    row.get("title", ""),
-                    row.get("url", ""),
-                    row.get("language", "auto"),
-                    row.get("icon", "📰"),
-                    row.get("color", "teal"),
-                    int(row.get("show_url", 1)),
-                    int(row.get("sort_order", 0)),
-                    int(row.get("enabled", 1)),
-                    row.get("created_at") or db.now_iso(),
-                    "",
-                    "",
-                    0,
-                ),
-            )
-            imported["feeds"] += 1
-    if data.get("topics"):
-        db.execute("DELETE FROM topics")
-        for row in data["topics"]:
-            db.execute(
-                "INSERT INTO topics(name, name_en, emoji, keywords, enabled, created_at) VALUES(?,?,?,?,?,?)",
-                (
-                    row.get("name", ""),
-                    row.get("name_en", ""),
-                    row.get("emoji", ""),
-                    row.get("keywords", ""),
-                    int(row.get("enabled", 1)),
-                    row.get("created_at") or db.now_iso(),
-                ),
-            )
-            imported["topics"] += 1
-    if data.get("destinations"):
-        db.execute("DELETE FROM destinations")
-        for row in data["destinations"]:
-            token = (row.get("bot_token") or "")
-            if "•" in token:
-                token = ""  # a masked token from the panel is not a real token
-            db.execute(
-                """INSERT INTO destinations(name, platform, chat_id, bot_token, topic_filter, footer,
-                                            parse_mode, enabled, created_at)
-                   VALUES(?,?,?,?,?,?,?,?,?)""",
-                (
-                    row.get("name", ""),
-                    row.get("platform", "telegram"),
-                    row.get("chat_id", ""),
-                    token,
-                    row.get("topic_filter", ""),
-                    row.get("footer", ""),
-                    row.get("parse_mode", "HTML"),
-                    int(row.get("enabled", 1)),
-                    row.get("created_at") or db.now_iso(),
-                ),
-            )
-            imported["destinations"] += 1
-    if data.get("jobs"):
-        db.execute("DELETE FROM jobs")
-        for row in data["jobs"]:
-            db.execute(
-                """INSERT INTO jobs(name, enabled, schedule_times, interval_minutes, window_hours,
-                                    max_items, translate, include_summary, send_image, only_unseen,
-                                    feed_ids, topic_ids, destination_ids, created_at)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    row.get("name", ""),
-                    int(row.get("enabled", 1)),
-                    row.get("schedule_times", "[]"),
-                    int(row.get("interval_minutes", 0)),
-                    int(row.get("window_hours", 24)),
-                    int(row.get("max_items", 8)),
-                    int(row.get("translate", 1)),
-                    int(row.get("include_summary", 1)),
-                    int(row.get("send_image", 1)),
-                    int(row.get("only_unseen", 1)),
-                    db.dump(row.get("feed_ids") or []),
-                    db.dump(row.get("topic_ids") or []),
-                    db.dump(row.get("destination_ids") or []),
-                    row.get("created_at") or db.now_iso(),
-                ),
-            )
-            imported["jobs"] += 1
-    if isinstance(data.get("settings"), dict):
-        for key, value in data["settings"].items():
-            if key in SECRET_SETTINGS or key.startswith(("creator1_", "creator2_", "creator3_")) or key == "feedback_chat_id":
-                continue  # Creator/support edits require explicit reauthentication.
-            # Backups omit secrets. Do not redirect an existing video API key
-            # to a different endpoint or protocol when restoring a backup.
-            if key in {"video_ai_provider", "video_ai_base_url"} and db.get_setting("video_ai_api_key"):
-                continue
-            db.set_setting(key, str(value))
+    try:
+        # Never replace rules/destinations in the middle of a publication.
+        async with pipeline.RUN_LOCK:
+            imported = _restore_backup(payload.payload or {})
+    except (ValueError, TypeError, sqlite3.Error, OverflowError):
+        fail("backup_invalid")
     db.log(None, "settings imported", level="admin", code="import_done")
     return {"ok": True, "imported": imported}
 

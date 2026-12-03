@@ -6,6 +6,7 @@ import json
 import secrets
 import sqlite3
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
@@ -81,6 +82,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     include_summary INTEGER NOT NULL DEFAULT 1,
     send_image      INTEGER NOT NULL DEFAULT 1,
     only_unseen     INTEGER NOT NULL DEFAULT 1,
+    source_check    INTEGER NOT NULL DEFAULT 0,
     feed_ids        TEXT DEFAULT '[]',
     topic_ids       TEXT DEFAULT '[]',
     destination_ids TEXT DEFAULT '[]',
@@ -269,7 +271,7 @@ def _migrate() -> None:
     wanted = {
         "feeds": {"icon": "TEXT DEFAULT '📰'", "color": "TEXT DEFAULT 'teal'", "show_url": "INTEGER DEFAULT 1", "sort_order": "INTEGER DEFAULT 0"},
         "topics": {"name_en": "TEXT DEFAULT ''"},
-        "jobs": {"send_image": "INTEGER DEFAULT 1"},
+        "jobs": {"send_image": "INTEGER DEFAULT 1", "source_check": "INTEGER NOT NULL DEFAULT 0"},
         "items": {"topic_key": "TEXT DEFAULT ''"},
         "logs": {"code": "TEXT DEFAULT ''"},
     }
@@ -322,7 +324,16 @@ def execute(sql: str, params: Iterable[Any] = ()) -> int:
         conn = get_conn()
         cur = conn.execute(sql, tuple(params))
         conn.commit()
-        return int(cur.lastrowid or 0)
+        return int(cur.lastrowid or 0) if cur.rowcount else 0
+
+
+@contextmanager
+def transaction():
+    """Keep a multi-step change atomic on the shared SQLite connection."""
+    with _LOCK:
+        conn = get_conn()
+        with conn:
+            yield conn
 
 
 def executemany(sql: str, rows: list[tuple]) -> None:

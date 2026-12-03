@@ -9,6 +9,7 @@ env/
 
 # ── Runtime state (never commit the database) ────────────────────────────
 data/*
+local-data/
 !data/.gitkeep
 .ci-data/
 *.db
@@ -26,3 +27,6 @@ data/*
 .idea/
 .DS_Store
 Thumbs.db
+
+# Generated release archives
+rozaneh-clean.zip

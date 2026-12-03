@@ -12,10 +12,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+import logging
 from datetime import datetime, timezone
 from urllib.parse import urldefrag
 
-from . import db, feeds, publish, topics as topics_mod, translate
+from . import db, feeds, publish, source_check, topics as topics_mod, translate
+
+logger = logging.getLogger("rozaneh.pipeline")
 
 RUN_LOCK = asyncio.Lock()
 MAX_FEEDS_PER_RUN = 60
@@ -237,6 +240,10 @@ async def run_job(
                 "run_dry": "حالت آزمایشی (بدون ارسال)",
                 "feed_error": f"منبع «{params.get('feed')}» خوانده نشد: {params.get('error')}",
                 "cap_note": f"{params.get('eligible')} خبر واجد شرایط بود؛ {params.get('taken')} خبر اول انتخاب شد",
+                "source_overlap": f"بررسی تیتر «{params.get('title')}»: تیتر یکسان در {params.get('sources')}؛ این نتیجه اثبات صحت نیست",
+                "source_unconfirmed": f"بررسی تیتر «{params.get('title')}»: تطابق کافی در منابع بررسی‌شده پیدا نشد؛ انتشار با هشدار ادامه می‌یابد",
+                "source_check_error": f"بررسی تیتر «{params.get('title')}» ناموفق بود؛ انتشار با هشدار ادامه می‌یابد",
+                "source_partial": "بررسی منابع ناقص است؛ برخی منابع در دسترس نبودند یا سقف بررسی تیترها اعمال شد",
                 "summary_missing": f"متن تکمیلی «{params.get('title')}» از منبع در دسترس نبود",
                 "repeated_image": f"تصویر تکراری «{params.get('title')}» برای کانال «{params.get('destination')}» حذف شد؛ خبر متنی ارسال می‌شود",
                 "no_fresh": "خبر تازه‌ای متناسب با موضوعات انتخابی پیدا نشد",
@@ -277,6 +284,9 @@ async def run_job(
         include_summary = bool(int(job.get("include_summary", 1)))
         send_image = bool(int(job.get("send_image", 1)))
         only_unseen = bool(int(job.get("only_unseen", 1)))
+        check_sources = bool(int(job.get("source_check", 0) or 0))
+        headline_index = source_check.HeadlineIndex() if check_sources else None
+        source_check_partial = False
 
         note(
             "run_start",
@@ -295,6 +305,7 @@ async def run_job(
             try:
                 raw_items = await feeds.fetch_source(feed)
             except feeds.FeedError as exc:
+                source_check_partial = True
                 report["errors"] = report.get("errors", []) + [f"{feed.get('title')}: {exc}"]
                 note("feed_error", level="warn", feed=feed.get("title", ""), error=str(exc))
                 if not dry_run:
@@ -307,6 +318,12 @@ async def run_job(
             report["fetched"] += len(raw_items)
             in_window = [it for it in raw_items if feeds.within_window(it, window)]
             report["in_window"] += len(in_window)
+            if headline_index is not None:
+                try:
+                    headline_index.add_feed(feed, in_window)
+                except Exception:  # noqa: BLE001 — a failed check must not stop publication
+                    logger.exception("headline index failed")
+                    source_check_partial = True
             if not dry_run:
                 db.execute(
                     "UPDATE feeds SET last_checked = ?, last_status = ?, last_count = ? WHERE id = ?",
@@ -370,7 +387,22 @@ async def run_job(
             return report
 
         # ── 3) translate + publish ───────────────────────────────────────────
+        if headline_index is not None and (source_check_partial or headline_index.truncated):
+            note("source_partial", level="warn")
+        feed_urls = {feed["id"]: feed.get("url", "") for feed in feed_list} if headline_index is not None else {}
         for item in eligible:
+            check_result = None
+            if headline_index is not None:
+                try:
+                    sources = headline_index.compare(feed_urls.get(item["feed_id"], ""), item)
+                    check_result = {"status": "headline_overlap" if sources else "unconfirmed",
+                                    "sources": sources, "partial": source_check_partial or headline_index.truncated}
+                    note("source_overlap" if sources else "source_unconfirmed", level="warn",
+                         title=(item.get("title") or "")[:100], sources=", ".join(sources))
+                except Exception:  # noqa: BLE001 — warning only; the user opted to publish
+                    logger.exception("headline comparison failed")
+                    check_result = {"status": "error", "sources": [], "partial": True}
+                    note("source_check_error", level="warn", title=(item.get("title") or "")[:100])
             item["_include_summary"] = include_summary
             needs_summary = include_summary and not feeds.summary_is_useful(item.get("summary", ""), item.get("title", ""))
             needs_image = send_image and not item.get("image")
@@ -420,6 +452,7 @@ async def run_job(
                         "image": item.get("image", ""),
                         "lang": item.get("lang", ""),
                         "message": publish.render_item(item, destinations[0]),
+                        **({"source_check": check_result} if check_result is not None else {}),
                     }
                 )
                 continue
@@ -427,6 +460,12 @@ async def run_job(
             item["job_id"] = job_id
             item["status"] = "new"
             item_id = _insert_item(item)
+            if not item_id and not only_unseen:
+                # Explicit repeat mode reuses the matching archive record. Never
+                # trust SQLite lastrowid after an ignored insert: it can be the
+                # id of an unrelated, previously inserted record.
+                existing = db.query_one("SELECT id FROM items WHERE hash = ?", (item["hash"],))
+                item_id = existing["id"] if existing else 0
             if not item_id:
                 report["skipped"] += 1
                 continue
