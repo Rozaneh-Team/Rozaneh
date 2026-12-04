@@ -5,12 +5,12 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
-DIRECTORIES = ('app', 'static', 'docs', 'scripts')
+DIRECTORIES = ('app', 'static', 'docs', 'scripts', 'live')
 FILES = ('README.md', 'LICENSE', 'requirements.txt', 'main.py', 'Dockerfile',
          'compose.yaml', '.env.example', '.dockerignore', 'start.sh',
          'railway.toml', 'railpack.json')
 EXCLUDE = {'__pycache__', '.git', '.env', 'data', 'node_modules', '.venv'}
-ALLOWED_SUFFIXES = {'.py', '.md', '.html', '.css', '.js', '.json', '.svg', '.png', '.gif', '.jpg', '.jpeg', '.webp', '.woff', '.woff2', '.ttf'}
+ALLOWED_SUFFIXES = {'.py', '.md', '.html', '.css', '.js', '.cjs', '.json', '.svg', '.png', '.gif', '.jpg', '.jpeg', '.webp', '.woff', '.woff2', '.ttf'}
 
 
 def entries():

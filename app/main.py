@@ -16,10 +16,12 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import config, db, feeds, pipeline, publish, scheduler, security, topics as topics_mod, translate, video as video_mod
+from . import config, db, feeds, pipeline, publish, scheduler, security, live, topics as topics_mod, translate, video as video_mod
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("rozaneh")
@@ -48,6 +50,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         await scheduler.stop()
+        await live.stop()
 
 
 app = FastAPI(
@@ -63,6 +66,14 @@ if config.STATIC_DIR.exists():
     app.mount("/assets", StaticFiles(directory=str(config.STATIC_DIR / "assets")), name="assets")
 
 auth = Depends(security.require_auth)
+
+
+@app.exception_handler(RequestValidationError)
+async def safe_validation_errors(request: Request, exc: RequestValidationError):
+    # Pydantic's default response can echo invalid input including stream keys.
+    if request.url.path.startswith("/api/live/"):
+        return JSONResponse({"detail":"live_destination_invalid"}, status_code=422, headers={"Cache-Control":"no-store"})
+    return await request_validation_exception_handler(request, exc)
 
 # Record only selected management actions, never payloads, URL parameters or
 # credentials. Pipeline/video events are logged separately with their outcome.
@@ -500,6 +511,55 @@ async def change_password(payload: PasswordPayload, _: None = auth) -> dict:
     security.set_password(payload.new_password)
     db.log(None, "password changed", level="auth", code="password_changed")
     return {"ok": True}
+
+
+# ── optional local OBS relay ───────────────────────────────────────────────
+
+
+class LiveDestination(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    server: str = Field(min_length=1, max_length=2000)
+    key: str = Field(min_length=1, max_length=2000, repr=False)
+
+
+class LiveStartPayload(BaseModel):
+    destinations: list[LiveDestination] = Field(min_length=1, max_length=3)
+
+
+@app.get("/api/live/status")
+async def live_status(_: None = auth) -> JSONResponse:
+    return JSONResponse(await live.status(), headers={"Cache-Control":"no-store"})
+
+
+@app.post("/api/live/start")
+async def live_start(payload: LiveStartPayload, request: Request, _: None = auth) -> JSONResponse:
+    _live_same_origin(request)
+    try:
+        result = await live.start([item.model_dump() for item in payload.destinations])
+    except live.LiveError as exc:
+        fail(str(exc))
+    return JSONResponse(result, headers={"Cache-Control":"no-store"})
+
+
+@app.post("/api/live/stop")
+async def live_stop(request: Request, _: None = auth) -> dict:
+    _live_same_origin(request)
+    await live.stop()
+    return {"ok":True}
+
+
+def _live_same_origin(request: Request) -> None:
+    # Reject a cross-origin browser command, even with an authenticated cookie.
+    from urllib.parse import urlsplit
+    origin = request.headers.get("origin")
+    if origin:
+        try:
+            parsed = urlsplit(origin)
+            if (parsed.scheme != request.url.scheme or parsed.netloc.lower() != request.headers.get("host", "").lower()
+                    or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment):
+                fail("live_origin_invalid", 403)
+        except ValueError:
+            fail("live_origin_invalid", 403)
 
 
 # ── settings ────────────────────────────────────────────────────────────────

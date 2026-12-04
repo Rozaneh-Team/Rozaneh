@@ -30,3 +30,6 @@ Thumbs.db
 
 # Generated release archives
 rozaneh-clean.zip
+
+# Optional OBS relay dependencies
+node_modules/
