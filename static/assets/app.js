@@ -1249,6 +1249,13 @@
           '<div class="checkline">' + toggleEl("translate", Number(j.translate)) + '<span class="ct"><b>' + h(t("jobs.translate")) + "</b></span></div>" +
           '<div class="checkline">' + toggleEl("include_summary", Number(j.include_summary)) + '<span class="ct"><b>' + h(t("jobs.summary")) + "</b></span></div>" +
           '<div class="checkline">' + toggleEl("send_image", Number(j.send_image)) + '<span class="ct"><b>' + h(t("jobs.image")) + "</b></span></div>" +
+          '<details class="span2"><summary>' + h(t("jobs.message_options")) + '</summary><p class="tiny mute">' + h(t("jobs.message_options_hint")) + '</p><div class="form-grid">' +
+          '<div class="checkline">' + toggleEl("show_topic", Number(j.show_topic == null ? 1 : j.show_topic)) + '<span class="ct"><b>' + h(t("jobs.show_topic")) + "</b></span></div>" +
+          '<div class="checkline">' + toggleEl("show_hashtag", Number(j.show_hashtag == null ? 1 : j.show_hashtag)) + '<span class="ct"><b>' + h(t("jobs.show_hashtag")) + "</b></span></div>" +
+          '<div class="checkline">' + toggleEl("show_link", Number(j.show_link == null ? 1 : j.show_link)) + '<span class="ct"><b>' + h(t("jobs.show_link")) + "</b></span></div>" +
+          '<div class="checkline">' + toggleEl("show_source", Number(j.show_source == null ? 1 : j.show_source)) + '<span class="ct"><b>' + h(t("jobs.show_source")) + "</b></span></div>" +
+          '<div class="checkline">' + toggleEl("show_signature", Number(j.show_signature == null ? 1 : j.show_signature)) + '<span class="ct"><b>' + h(t("jobs.show_signature")) + "</b></span></div>" +
+          '</div></details>' +
           '<div class="checkline">' + toggleEl("only_unseen", Number(j.only_unseen)) + '<span class="ct"><b>' + h(t("jobs.unseen")) + "</b></span></div>" +
           '<div class="span2 checkline">' + toggleEl("source_check", Number(j.source_check || 0)) + '<span class="ct"><b>' + h(t("jobs.source_check")) + '</b><small>' + h(t("jobs.source_check_hint")) + "</small></span></div>" +
           '<div class="checkline">' + toggleEl("enabled", Number(j.enabled)) + '<span class="ct"><b>' + h(t("jobs.enabled")) + "</b></span></div>" +
@@ -1819,6 +1826,11 @@
         send_image: tgVal(form, "send_image"),
         only_unseen: tgVal(form, "only_unseen"),
         source_check: tgVal(form, "source_check"),
+        show_topic: tgVal(form, "show_topic"),
+        show_hashtag: tgVal(form, "show_hashtag"),
+        show_link: tgVal(form, "show_link"),
+        show_source: tgVal(form, "show_source"),
+        show_signature: tgVal(form, "show_signature"),
         enabled: tgVal(form, "enabled"),
       };
       if (!payload.name) { toast(t("jobs.need_name"), "err"); return; }

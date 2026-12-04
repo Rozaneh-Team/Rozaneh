@@ -158,6 +158,11 @@ class JobPayload(BaseModel):
     send_image: int | bool | None = None
     only_unseen: int | bool | None = None
     source_check: int | bool | None = None
+    show_topic: int | bool | None = None
+    show_hashtag: int | bool | None = None
+    show_link: int | bool | None = None
+    show_source: int | bool | None = None
+    show_signature: int | bool | None = None
     feed_ids: list[int] | None = None
     topic_ids: list[int] | None = None
     destination_ids: list[int] | None = None
@@ -912,8 +917,8 @@ async def create_job(payload: JobPayload, _: None = auth) -> dict:
     job_id = db.execute(
         """INSERT INTO jobs
            (name, enabled, schedule_times, interval_minutes, window_hours, max_items, translate,
-            include_summary, send_image, only_unseen, source_check, feed_ids, topic_ids, destination_ids, created_at)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            include_summary, send_image, only_unseen, source_check, show_topic, show_hashtag, show_link, show_source, show_signature, feed_ids, topic_ids, destination_ids, created_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             payload.name.strip(),
             as_int(payload.enabled, 1),
@@ -926,6 +931,7 @@ async def create_job(payload: JobPayload, _: None = auth) -> dict:
             as_int(payload.send_image, 1),
             as_int(payload.only_unseen, 1),
             as_int(payload.source_check, 0),
+            *(as_int(getattr(payload, key), 1) for key in ("show_topic", "show_hashtag", "show_link", "show_source", "show_signature")),
             db.dump(payload.feed_ids or []),
             db.dump(payload.topic_ids or []),
             db.dump(payload.destination_ids or []),
@@ -954,7 +960,7 @@ async def update_job(job_id: int, payload: JobPayload, _: None = auth) -> dict:
         fields["window_hours"] = max(1, int(data["window_hours"]))
     if data.get("max_items") is not None:
         fields["max_items"] = max(0, int(data["max_items"]))
-    for flag in ("translate", "include_summary", "only_unseen", "send_image", "source_check"):
+    for flag in ("translate", "include_summary", "only_unseen", "send_image", "source_check", "show_topic", "show_hashtag", "show_link", "show_source", "show_signature"):
         if flag in data:
             fields[flag] = as_int(data[flag], 0 if flag == "source_check" else 1)
     for key in ("feed_ids", "topic_ids", "destination_ids"):
@@ -1240,13 +1246,15 @@ def _restore_backup(data: dict) -> dict[str, int]:
                 conn.execute(
                     """INSERT INTO jobs(id, name, enabled, schedule_times, interval_minutes, window_hours,
                                         max_items, translate, include_summary, send_image, only_unseen, source_check,
+                                        show_topic, show_hashtag, show_link, show_source, show_signature,
                                         feed_ids, topic_ids, destination_ids, created_at)
-                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (_backup_id(row), row.get("name", ""), int(row.get("enabled", 1)), schedule,
                      int(row.get("interval_minutes", 0)), int(row.get("window_hours", 24)),
                      int(row.get("max_items", 8)), int(row.get("translate", 1)),
                      int(row.get("include_summary", 1)), int(row.get("send_image", 1)),
                      int(row.get("only_unseen", 1)), as_int(row.get("source_check"), 0),
+                     *(as_int(row.get(key), 1) for key in ("show_topic", "show_hashtag", "show_link", "show_source", "show_signature")),
                      _backup_ids(row.get("feed_ids")), _backup_ids(row.get("topic_ids")),
                      _backup_ids(row.get("destination_ids")), row.get("created_at") or db.now_iso()),
                 )

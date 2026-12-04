@@ -83,6 +83,11 @@ CREATE TABLE IF NOT EXISTS jobs (
     send_image      INTEGER NOT NULL DEFAULT 1,
     only_unseen     INTEGER NOT NULL DEFAULT 1,
     source_check    INTEGER NOT NULL DEFAULT 0,
+    show_topic       INTEGER NOT NULL DEFAULT 1,
+    show_hashtag     INTEGER NOT NULL DEFAULT 1,
+    show_link        INTEGER NOT NULL DEFAULT 1,
+    show_source      INTEGER NOT NULL DEFAULT 1,
+    show_signature   INTEGER NOT NULL DEFAULT 1,
     feed_ids        TEXT DEFAULT '[]',
     topic_ids       TEXT DEFAULT '[]',
     destination_ids TEXT DEFAULT '[]',
@@ -105,6 +110,7 @@ CREATE TABLE IF NOT EXISTS items (
     lang          TEXT DEFAULT '',
     topic         TEXT DEFAULT '',
     topic_key     TEXT DEFAULT '',
+    format_options TEXT DEFAULT '{}',
     title_fa      TEXT DEFAULT '',
     summary_fa    TEXT DEFAULT '',
     status        TEXT NOT NULL DEFAULT 'new',
@@ -271,8 +277,9 @@ def _migrate() -> None:
     wanted = {
         "feeds": {"icon": "TEXT DEFAULT '📰'", "color": "TEXT DEFAULT 'teal'", "show_url": "INTEGER DEFAULT 1", "sort_order": "INTEGER DEFAULT 0"},
         "topics": {"name_en": "TEXT DEFAULT ''"},
-        "jobs": {"send_image": "INTEGER DEFAULT 1", "source_check": "INTEGER NOT NULL DEFAULT 0"},
-        "items": {"topic_key": "TEXT DEFAULT ''"},
+        "jobs": {"send_image": "INTEGER DEFAULT 1", "source_check": "INTEGER NOT NULL DEFAULT 0",
+                 **{key: "INTEGER NOT NULL DEFAULT 1" for key in ("show_topic", "show_hashtag", "show_link", "show_source", "show_signature")}},
+        "items": {"topic_key": "TEXT DEFAULT ''", "format_options": "TEXT DEFAULT '{}'"},
         "logs": {"code": "TEXT DEFAULT ''"},
     }
     for table, columns in wanted.items():

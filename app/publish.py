@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import html
 import io
+import json
 import re
 import time
 from typing import Any
@@ -663,22 +664,48 @@ def _use_html(destination: dict) -> bool:
     return _parse_mode(destination) == "HTML"
 
 
+def format_options(item: dict) -> dict:
+    options = item.get("_format_options", item.get("format_options", {}))
+    if isinstance(options, str):
+        try:
+            options = json.loads(options)
+        except (ValueError, TypeError):
+            options = {}
+    return options if isinstance(options, dict) else {}
+
+
+def _message_extras(item: dict) -> tuple[str, str, str]:
+    options = format_options(item)
+    topic = str(item.get("topic") or "")
+    label, separator, hashtag = topic.rpartition(" #")
+    if not separator:
+        label, hashtag = topic, ""
+    else:
+        hashtag = "#" + hashtag
+    visible_topic = " ".join(part for part in (
+        label if options.get("show_topic", True) else "",
+        hashtag if options.get("show_hashtag", True) else "",
+    ) if part)
+    link = (item.get("link") or "") if options.get("show_link", True) else ""
+    source = (item.get("feed_title") or ("source" if link else "")) if options.get("show_source", True) else ""
+    return visible_topic, link, source
+
+
 def render_item(item: dict, destination: dict, with_signature: bool | None = None) -> str:
     """Full message body for one news item."""
+    options = format_options(item)
     if with_signature is None:
-        with_signature = _signature_enabled()
+        with_signature = _signature_enabled() and options.get("show_signature", True)
     use_html = _use_html(destination)
 
     title = item.get("title_fa") or item.get("title") or ""
-    summary = (item.get("summary_fa") or item.get("summary") or "").strip() if item.get("_include_summary", True) else ""
-    if not summary and item.get("_summary_unavailable"):
+    summary = (item.get("summary_fa") or item.get("summary") or "").strip() if item.get("_include_summary", options.get("include_summary", True)) else ""
+    if not summary and item.get("_summary_unavailable") and item.get("_include_summary", options.get("include_summary", True)):
         summary = "متن تکمیلی این خبر از منبع در دسترس نبود."
     if len(summary) > 420:
         summary = summary[:417].rstrip() + "…"
 
-    link = item.get("link") or ""
-    topic = item.get("topic") or ""
-    feed_title = item.get("feed_title") or ""
+    topic, link, feed_title = _message_extras(item)
 
     if use_html:
         parts = [f"<b>{html.escape(title, quote=False)}</b>"]
@@ -689,8 +716,10 @@ def render_item(item: dict, destination: dict, with_signature: bool | None = Non
         if link:
             parts.append(
                 f'🔗 <a href="{html.escape(link, quote=True)}">'
-                f"{html.escape(feed_title or 'source', quote=False)}</a>"
+                f"{html.escape(feed_title or link, quote=False)}</a>"
             )
+        elif feed_title:
+            parts.append(html.escape(feed_title, quote=False))
     else:
         parts = [title]
         if summary:
@@ -698,7 +727,9 @@ def render_item(item: dict, destination: dict, with_signature: bool | None = Non
         if topic:
             parts.append(topic)
         if link:
-            parts.append(f"🔗 {feed_title or 'source'}: {link}")
+            parts.append("🔗 " + (feed_title + ": " if feed_title else "") + link)
+        elif feed_title:
+            parts.append(feed_title)
 
     if with_signature:
         footer = (destination.get("footer") or "").strip()
@@ -738,20 +769,22 @@ def render_caption(item: dict, destination: dict, with_signature: bool | None = 
     Telegram's caption budget counts UTF-16 units. Never cut a source URL;
     omit it if there is not enough room, instead of sacrificing the summary.
     """
+    options = format_options(item)
     limit = platform_limit((destination.get("platform") or "telegram").lower(), "caption")
     title = _truncate_units(str(item.get("title_fa") or item.get("title") or "").strip(), min(240, limit))
-    summary = (item.get("summary_fa") or item.get("summary") or "").strip() if item.get("_include_summary", True) else ""
-    if not summary and item.get("_summary_unavailable"):
+    summary = (item.get("summary_fa") or item.get("summary") or "").strip() if item.get("_include_summary", options.get("include_summary", True)) else ""
+    if not summary and item.get("_summary_unavailable") and item.get("_include_summary", options.get("include_summary", True)):
         summary = "متن تکمیلی این خبر از منبع در دسترس نبود."
     parts = [title] if title else []
     if summary:
         room = max(0, limit - _utf16_len("\n\n".join(parts)) - 2)
         if room:
             parts.append(_truncate_units(summary, min(420, room)))
-    link = item.get("link") or ""
-    extras = [item.get("topic") or "", f"🔗 {item.get('feed_title') or 'source'}: {link}" if link else ""]
+    topic, link, source = _message_extras(item)
+    source_link = ("🔗 " + (source + ": " if source else "") + link) if link else source
+    extras = [topic, source_link]
     if with_signature is None:
-        with_signature = _signature_enabled()
+        with_signature = _signature_enabled() and options.get("show_signature", True)
     if with_signature:
         extras.extend([(destination.get("footer") or "").strip(), (db.get_setting("global_footer") or "").strip()])
     for extra in extras:
