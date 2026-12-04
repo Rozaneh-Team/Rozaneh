@@ -73,8 +73,8 @@ def _insert_item(item: dict) -> int:
         """INSERT OR IGNORE INTO items
            (hash, job_id, feed_id, feed_title, title, link, summary, image, published,
             lang, topic, topic_key, title_fa, summary_fa, status, error, destinations,
-            created_at, posted_at)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            created_at, posted_at, format_options)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             item["hash"],
             item.get("job_id"),
@@ -95,6 +95,7 @@ def _insert_item(item: dict) -> int:
             db.dump(item.get("destinations", [])),
             db.now_iso(),
             item.get("posted_at", ""),
+            db.dump(item.get("_format_options", {})),
         ),
     )
 
@@ -404,6 +405,8 @@ async def run_job(
                     check_result = {"status": "error", "sources": [], "partial": True}
                     note("source_check_error", level="warn", title=(item.get("title") or "")[:100])
             item["_include_summary"] = include_summary
+            item["_format_options"] = {key: bool(int(job.get(key, 1))) for key in ("show_topic", "show_hashtag", "show_link", "show_source", "show_signature")}
+            item["_format_options"].update(include_summary=include_summary, send_image=send_image)
             needs_summary = include_summary and not feeds.summary_is_useful(item.get("summary", ""), item.get("title", ""))
             needs_image = send_image and not item.get("image")
             if (needs_summary or needs_image) and item.get("link"):
@@ -466,6 +469,8 @@ async def run_job(
                 # id of an unrelated, previously inserted record.
                 existing = db.query_one("SELECT id FROM items WHERE hash = ?", (item["hash"],))
                 item_id = existing["id"] if existing else 0
+                if item_id:
+                    _update_item(item_id, format_options=db.dump(item["_format_options"]))
             if not item_id:
                 report["skipped"] += 1
                 continue
@@ -584,7 +589,7 @@ async def _resend_item(item_id: int, destination_ids: list[int] | None = None) -
     image, image_digest, visual_hash, visual_color = None, "", "", ""
     image_checked = False
     for destination in destinations:
-        use_photo = bool(item.get("image")) and publish.supports_photo(destination.get("platform") or "")
+        use_photo = publish.format_options(item).get("send_image", True) and bool(item.get("image")) and publish.supports_photo(destination.get("platform") or "")
         known_repeated = use_photo and _image_url_seen(destination["id"], item["image"])
         if use_photo and not known_repeated and not image_checked:
             image_checked = True
