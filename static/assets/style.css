@@ -1899,3 +1899,10 @@ html[data-theme="ocean"] {
   .frow[data-feed-row] > :nth-child(3) { grid-column: 2; }
   .frow[data-feed-row] > .iact { grid-column: 1 / -1; min-width: 0; flex-wrap: wrap; }
 }
+/* Optional OBS relay forms */
+.live-destination { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px; margin-bottom: 12px; }
+.live-destination label, #view input[readonly] { min-width: 0; }
+.live-destination label { display: flex; flex-direction: column; gap: 6px; color: var(--text-dim); font-size: 12px; font-weight: 600; }
+/* Keep the final desktop navigation dropdown inside the viewport in RTL and LTR. */
+#nav .mitem:last-child > .dropdown { inset-inline-start: auto; inset-inline-end: 0; }
+#nav .mitem:last-child > .dropdown::before { inset-inline-start: auto; inset-inline-end: 18px; }

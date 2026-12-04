@@ -1,0 +1,8 @@
+{
+  "name": "rozaneh-live-relay",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Optional loopback-only RTMP relay for Rozaneh",
+  "dependencies": { "node-media-server": "2.7.4" },
+  "engines": { "node": ">=18" }
+}

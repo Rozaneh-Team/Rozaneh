@@ -26,6 +26,9 @@ jobs:
       - name: Install ffmpeg for video regression tests
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
+      - name: Install optional OBS relay dependencies
+        run: npm ci --prefix live --ignore-scripts --no-audit --no-fund
+
       - name: Video memory and frame regression tests
         run: python -m unittest discover -s tests -v
 
@@ -34,12 +37,15 @@ jobs:
           node --check static/assets/app.js
           node --check static/assets/i18n.js
           node --check static/assets/video.js
+          node --check static/assets/live.js
+          node --check live/relay.cjs
           node tests/test_video_poll.cjs
           npm install --prefix "$RUNNER_TEMP/akhbar-js-tests" --no-save --no-package-lock jsdom@26.1.0
           NODE_PATH="$RUNNER_TEMP/akhbar-js-tests/node_modules" node tests/test_modal.cjs
           NODE_PATH="$RUNNER_TEMP/akhbar-js-tests/node_modules" node tests/test_video_settings.cjs
           NODE_PATH="$RUNNER_TEMP/akhbar-js-tests/node_modules" node tests/test_video_history.cjs
           NODE_PATH="$RUNNER_TEMP/akhbar-js-tests/node_modules" node tests/test_source_check_ui.cjs
+          NODE_PATH="$RUNNER_TEMP/akhbar-js-tests/node_modules" node tests/test_live_ui.cjs
           NODE_PATH="$RUNNER_TEMP/akhbar-js-tests/node_modules" node tests/test_feed_logs_ui.cjs
           NODE_PATH="$RUNNER_TEMP/akhbar-js-tests/node_modules" node tests/test_creators_catalog.cjs
           for f in static/index.html static/login.html static/assets/style.css static/assets/logo.svg; do

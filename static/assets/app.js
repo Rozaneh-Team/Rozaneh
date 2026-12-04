@@ -366,6 +366,9 @@
         { icon: "plus", label: "nav.sub.video_manual", desc: "nav.sub.video_manual_d", page: "video", anchor: "videoForm" },
         { icon: "zap", label: "nav.sub.video_smart", desc: "nav.sub.video_smart_d", page: "video" },
       ]},
+      { id: "live", icon: "video", items: [
+        { icon: "video", label: "nav.live", page: "live" },
+      ]},
       { id: "feeds", icon: "rss", items: [
         { icon: "list", label: "nav.sub.list", page: "feeds" },
         { icon: "plus", label: "nav.sub.add", desc: "nav.sub.add_d", act: "feed.new" },
